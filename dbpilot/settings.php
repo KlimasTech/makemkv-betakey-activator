@@ -3,6 +3,7 @@ require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/lib/auth.php';
 require_once __DIR__ . '/lib/layout.php';
 require_once __DIR__ . '/lib/discord.php';
+require_once __DIR__ . '/lib/binaries.php';
 
 requireLogin();
 
@@ -18,6 +19,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $s['max_upload_mb']    = max(1, (int)($_POST['max_upload_mb'] ?? 512));
         saveSettings($s);
         setFlash('Ustawienia zapisane.', 'success');
+    }
+
+    if ($action === 'save_binaries') {
+        $s = loadSettings();
+        $s['bin_mysqldump'] = trim($_POST['bin_mysqldump'] ?? '');
+        $s['bin_mysql']     = trim($_POST['bin_mysql']     ?? '');
+        $s['bin_gzip']      = trim($_POST['bin_gzip']      ?? '');
+        $s['bin_gunzip']    = trim($_POST['bin_gunzip']    ?? '');
+        saveSettings($s);
+        setFlash('Ścieżki binarne zapisane.', 'success');
     }
 
     if ($action === 'save_discord') {
@@ -85,6 +96,7 @@ flashMessage();
 
 <div class="tabs" id="settings-tabs">
   <div class="tab active" data-target="tab-general">⚙️ Ogólne</div>
+  <div class="tab" data-target="tab-binaries">🔧 Binarne</div>
   <div class="tab" data-target="tab-discord">🔔 Discord</div>
   <div class="tab" data-target="tab-security">🔐 Bezpieczeństwo</div>
   <div class="tab" data-target="tab-cron">🔗 Cron / API</div>
@@ -125,6 +137,65 @@ flashMessage();
         </div>
       </div>
       <button type="submit" class="btn btn-primary">💾 Zapisz</button>
+    </form>
+  </div>
+</div>
+
+<!-- Binaries -->
+<div class="tab-content" id="tab-binaries">
+  <div class="card">
+    <div class="card-header"><div class="card-title">🔧 Ścieżki binarne</div></div>
+    <div class="alert alert-info mb-16">
+      DBPilot automatycznie wykrywa ścieżki do <code>mysqldump</code>, <code>mysql</code>, <code>gzip</code> i <code>gunzip</code>.
+      Jeśli automatyczna detekcja zawiedzie (np. na shared hostingu), wpisz pełną ścieżkę ręcznie.
+    </div>
+    <?php $binStatus = checkBinaries(); ?>
+    <div class="form-row mb-16">
+      <?php foreach ($binStatus as $name => $info): ?>
+      <div class="form-group">
+        <label class="form-label"><?= htmlspecialchars($name) ?></label>
+        <div class="flex gap-8 items-center">
+          <code style="font-size:12px;color:var(--text-muted);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><?= htmlspecialchars($info['path']) ?></code>
+          <?php if ($info['ok']): ?>
+            <span class="badge badge-success">✅ OK</span>
+          <?php else: ?>
+            <span class="badge badge-danger">❌ Nie znaleziono</span>
+          <?php endif; ?>
+        </div>
+      </div>
+      <?php endforeach; ?>
+    </div>
+    <hr style="border-color:var(--border);margin:20px 0">
+    <div class="card-title mb-16">Ręczne nadpisanie ścieżek</div>
+    <form method="POST" action="settings.php">
+      <?php csrfField() ?>
+      <input type="hidden" name="action" value="save_binaries">
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label">mysqldump</label>
+          <input class="form-control" name="bin_mysqldump" placeholder="/usr/bin/mysqldump"
+                 value="<?= htmlspecialchars($s['bin_mysqldump'] ?? '') ?>">
+        </div>
+        <div class="form-group">
+          <label class="form-label">mysql</label>
+          <input class="form-control" name="bin_mysql" placeholder="/usr/bin/mysql"
+                 value="<?= htmlspecialchars($s['bin_mysql'] ?? '') ?>">
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label">gzip</label>
+          <input class="form-control" name="bin_gzip" placeholder="/bin/gzip"
+                 value="<?= htmlspecialchars($s['bin_gzip'] ?? '') ?>">
+        </div>
+        <div class="form-group">
+          <label class="form-label">gunzip</label>
+          <input class="form-control" name="bin_gunzip" placeholder="/bin/gunzip"
+                 value="<?= htmlspecialchars($s['bin_gunzip'] ?? '') ?>">
+        </div>
+      </div>
+      <div class="text-xs text-muted mb-16">Zostaw puste, aby używać automatycznej detekcji.</div>
+      <button type="submit" class="btn btn-primary">💾 Zapisz ścieżki</button>
     </form>
   </div>
 </div>

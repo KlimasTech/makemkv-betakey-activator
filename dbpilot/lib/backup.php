@@ -2,26 +2,49 @@
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/logger.php';
 require_once __DIR__ . '/discord.php';
+require_once __DIR__ . '/binaries.php';
 
 function runBackup(array $host, string $database, bool $gzip = true): array {
     $ts       = date('Ymd_His');
     $ext      = $gzip ? '.sql.gz' : '.sql';
     $filename = "{$host['name']}_{$database}_{$ts}{$ext}";
     $hostDir  = BACKUP_DIR . '/' . preg_replace('/[^a-z0-9_-]/i', '_', $host['name']);
-    if (!is_dir($hostDir)) mkdir($hostDir, 0750, true);
+    if (!is_dir($hostDir)) mkdir($hostDir, 0755, true);
     $filepath = "$hostDir/$filename";
     $start    = time();
 
-    $cmd = buildMysqldumpCmd($host, $database, $filepath, $gzip);
-    exec($cmd . ' 2>&1', $output, $ret);
+    // Dump do pliku tymczasowego .sql (bez gzip) żeby mieć poprawny exit code
+    $tmpSql  = TEMP_DIR . '/' . uniqid('dump_') . '.sql';
+    $errFile = TEMP_DIR . '/' . uniqid('err_') . '.txt';
+
+    $dumpCmd = buildDumpCmd($host, $database);
+    $cmd     = "$dumpCmd > " . escapeshellarg($tmpSql) . ' 2>' . escapeshellarg($errFile);
+    exec($cmd, $unused, $ret);
 
     $duration = time() - $start;
-    $outStr   = implode("\n", $output);
+    $errStr   = file_exists($errFile) ? trim(file_get_contents($errFile)) : '';
+    @unlink($errFile);
 
-    if ($ret !== 0 || !file_exists($filepath) || filesize($filepath) < 10) {
-        logOperation('backup', $host['name'], $database, 'error', $outStr, $duration);
-        discordBackupFailed($host['name'], $database, $outStr);
-        return ['ok' => false, 'error' => $outStr];
+    if ($ret !== 0 || !file_exists($tmpSql) || filesize($tmpSql) < 64) {
+        @unlink($tmpSql);
+        $msg = $errStr ?: "mysqldump exit code: $ret";
+        logOperation('backup', $host['name'], $database, 'error', $msg, $duration);
+        discordBackupFailed($host['name'], $database, $msg);
+        return ['ok' => false, 'error' => $msg];
+    }
+
+    // Gzip jeśli wymagany
+    if ($gzip) {
+        $gzBin = escapeshellarg(getGzipBin());
+        $gzCmd = "$gzBin -c " . escapeshellarg($tmpSql) . ' > ' . escapeshellarg($filepath) . ' 2>&1';
+        exec($gzCmd, $unused2, $gzRet);
+        @unlink($tmpSql);
+        if ($gzRet !== 0 || !file_exists($filepath)) {
+            logOperation('backup', $host['name'], $database, 'error', 'gzip failed', $duration);
+            return ['ok' => false, 'error' => 'gzip compression failed'];
+        }
+    } else {
+        rename($tmpSql, $filepath);
     }
 
     $sizeKb = (int)(filesize($filepath) / 1024);
@@ -31,20 +54,25 @@ function runBackup(array $host, string $database, bool $gzip = true): array {
     return ['ok' => true, 'file' => $filepath, 'filename' => $filename, 'size' => $sizeKb, 'duration' => $duration];
 }
 
+function buildDumpCmd(array $host, string $database): string {
+    $bin = escapeshellarg(getMysqldumpBin());
+    $h   = escapeshellarg($host['host']);
+    $P   = escapeshellarg((string)$host['port']);
+    $u   = escapeshellarg($host['user']);
+    $pw  = escapeshellarg($host['password']);
+    $db  = escapeshellarg($database);
+
+    return "$bin --host=$h --port=$P --user=$u --password=$pw"
+         . " --single-transaction --routines --triggers --events"
+         . " --default-character-set=utf8mb4 $db";
+}
+
+// Kept for backward compatibility
 function buildMysqldumpCmd(array $host, string $database, string $filepath, bool $gzip): string {
-    $h  = escapeshellarg($host['host']);
-    $P  = escapeshellarg((string)$host['port']);
-    $u  = escapeshellarg($host['user']);
-    $pw = escapeshellarg($host['password']);
-    $db = escapeshellarg($database);
-
-    $base = "mysqldump --host=$h --port=$P --user=$u --password=$pw"
-          . " --single-transaction --routines --triggers --events $db";
-
-    if ($gzip) {
-        return "$base | gzip > " . escapeshellarg($filepath);
-    }
-    return "$base > " . escapeshellarg($filepath);
+    $base = buildDumpCmd($host, $database);
+    return $gzip
+        ? "$base | gzip > " . escapeshellarg($filepath)
+        : "$base > " . escapeshellarg($filepath);
 }
 
 function rotateBackups(string $dir, string $database): void {

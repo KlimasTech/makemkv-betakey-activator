@@ -2,6 +2,7 @@
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/logger.php';
 require_once __DIR__ . '/discord.php';
+require_once __DIR__ . '/binaries.php';
 
 function runRestore(array $host, string $database, string $filepath): array {
     if (!file_exists($filepath)) {
@@ -17,9 +18,11 @@ function runRestore(array $host, string $database, string $filepath): array {
     $pw = escapeshellarg($host['password']);
     $db = escapeshellarg($database);
 
-    $mysql = "mysql --host=$h --port=$P --user=$u --password=$pw $db";
+    $mysqlBin  = escapeshellarg(getMysqlBin());
+    $gunzipBin = escapeshellarg(getGunzipBin());
+    $mysql = "$mysqlBin --host=$h --port=$P --user=$u --password=$pw $db";
     $cmd   = $isGz
-        ? "gunzip -c " . escapeshellarg($filepath) . " | $mysql 2>&1"
+        ? "$gunzipBin -c " . escapeshellarg($filepath) . " | $mysql 2>&1"
         : "$mysql < " . escapeshellarg($filepath) . " 2>&1";
 
     exec($cmd, $output, $ret);
