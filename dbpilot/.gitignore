@@ -1,0 +1,11 @@
+data/backups/
+data/logs/
+data/temp/
+data/hosts.json
+data/users.json
+data/settings.json
+data/tasks.json
+*.sql
+*.sql.gz
+.DS_Store
+Thumbs.db
